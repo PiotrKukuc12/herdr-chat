@@ -39,6 +39,8 @@ const SEND_REPLY_WAIT_MS = 1500;
 const STARTUP_DIALOG_HINT_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
 const COMMAND_HINT_MS = 10_000;
+/** How long a background list that emptied while idle waits for the agent to wake on its notification before Herdr hears done. */
+const BACKGROUND_SETTLE_MS = Number(process.env.HERDR_CHAT_BACKGROUND_SETTLE_MS) || 3000;
 // A chat host's own command line (bin/herdr-chat-host or its .mjs, or host/main.ts/.js run by node): not a TUI.
 const CHAT_HOST = /herdr-chat-(host|subagent)(\.mjs)?$|host[\\/]main\.[jt]s$/;
 
@@ -217,6 +219,8 @@ export class Chat {
   private readyResolve: (() => void) | null = null;
   private startupTimers: NodeJS.Timeout[] = [];
   private commandHint: NodeJS.Timeout | null = null;
+  /** The last background task ended while idle: done once the agent hasn't woken on it (BACKGROUND_SETTLE_MS). */
+  private backgroundSettle: NodeJS.Timeout | null = null;
   private statsBusy = false;
   private statsAgain = false;
   private lockedFile: string | null = null;
@@ -417,7 +421,10 @@ export class Chat {
     }
     // limits: the agent may come back on another account (/login), so it reports them again.
     // background: a new agent process has none of the old one's tasks.
+    const hadBackground = this.state.background.length > 0;
     this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null, limits: null, background: [] });
+    this.clearBackgroundSettle();
+    if (hadBackground) this.terminalState("idle"); // killed with the old process, not finished: no done
     this.warm = warmRender().catch((e) => this.opts.log(`render warm-up failed: ${errText(e)}`)); // while the agent starts
     void this.boot(gen, sessionFile);
   }
@@ -736,7 +743,7 @@ export class Chat {
         this.set({ limits: ev.limits.length ? ev.limits : null });
         return;
       case "background":
-        this.set({ background: ev.tasks });
+        this.onBackground(ev.tasks, ev.gone === true);
         return;
       case "widget":
         if (ev.lines) this.widgetMap.set(ev.key, { placement: ev.placement, lines: toSpanLines(ev.lines.slice(0, 200)) });
@@ -900,6 +907,7 @@ export class Chat {
 
   private onRunStart(): void {
     if (this.runActive) return; // a nested low-level run (retry, follow-up) in the same session-level run
+    this.clearBackgroundSettle(); // woken on its background task: this run's end says done
     this.runActive = true;
     this.runAborted = false;
     this.runSeq++;
@@ -916,6 +924,38 @@ export class Chat {
     }
     this.set({ phase: "working" });
     this.terminalState("working");
+  }
+
+  /**
+   * What the agent left running in the background. Between runs Herdr hears working while some
+   * runs; once the last one ends, done, unless the agent wakes on its notification first (then
+   * that run's end says done). In a run, or with a dialog open, those say what the chat does.
+   * `gone`: killed with the agent's process, not finished: idle, no done.
+   */
+  private onBackground(tasks: BackgroundTask[], gone: boolean): void {
+    const had = this.state.background.length > 0;
+    this.set({ background: tasks });
+    this.clearBackgroundSettle();
+    if (this.busy || this.dialogs.length || this.state.phase !== "idle") return;
+    if (tasks.length) this.terminalState("working");
+    else if (had && gone) this.terminalState("idle");
+    else if (had) {
+      this.backgroundSettle = setTimeout(() => {
+        this.backgroundSettle = null;
+        if (!this.busy && !this.dialogs.length && this.state.phase === "idle" && !this.state.background.length) this.terminalState("done");
+      }, BACKGROUND_SETTLE_MS);
+      this.backgroundSettle.unref();
+    }
+  }
+
+  private clearBackgroundSettle(): void {
+    if (this.backgroundSettle) clearTimeout(this.backgroundSettle);
+    this.backgroundSettle = null;
+  }
+
+  /** The agent still runs something in the background (its process is up: the tasks die with it). */
+  private get backgroundWorking(): boolean {
+    return this.state.background.length > 0 && this.adapter.alive;
   }
 
   private setCause(text: string): void {
@@ -1067,7 +1107,9 @@ export class Chat {
     }
     // A turn's end: its last items reach the terminal first, so `hc wait` then `hc read` has the answer.
     if (state !== "working") this.flush();
-    this.onTerminalState(state, msg ?? (state === "working" || state === "done" ? this.state.sessionName ?? undefined : undefined));
+    // A background task (Monitor, background Bash or agent) carries the work past the run: still working.
+    const shown = (state === "done" || state === "idle") && this.backgroundWorking ? "working" : state;
+    this.onTerminalState(shown, msg ?? (shown === "working" || shown === "done" ? this.state.sessionName ?? undefined : undefined));
   }
 
   // ---------------------------------------------------------------- stats & commands

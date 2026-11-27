@@ -272,7 +272,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     for (const t of this.tasks.values()) clearInterval(t.timer);
     this.tasks.clear();
     // The process is gone (an exit, a restart for /new or /resume): its background tasks with it.
-    this.emitBackground(this.background.reset());
+    this.emitBackground(this.background.reset(), true);
     this.liveOutput.clear();
     for (const t of [this.watchdog, this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
     this.watchdog = this.settleTimer = this.interruptTimer = null;
@@ -403,8 +403,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  private emitBackground(tasks: BackgroundTask[] | null): void {
-    if (tasks) this.emit({ type: "background", tasks });
+  private emitBackground(tasks: BackgroundTask[] | null, gone = false): void {
+    if (tasks) this.emit({ type: "background", tasks, ...(gone ? { gone: true as const } : {}) });
   }
 
   /** No bash output streams; a foreground Bash over ~3 s becomes a task whose output we poll. */

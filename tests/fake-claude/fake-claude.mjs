@@ -555,7 +555,12 @@ async function turnBody(first, ctx) {
       else if (step.retry) {
         out({ type: "system", subtype: "api_retry", attempt: step.retry.attempt ?? 1, max_retries: step.retry.max ?? 10, retry_delay_ms: step.retry.delayMs ?? 500, error_status: 529, error: step.retry.error ?? "overloaded", ...base() });
         await sleep(step.retry.delayMs ?? 500);
-      } else if (step.emit) out({ ...JSON.parse(JSON.stringify(step.emit).replaceAll('"{lastToolId}"', JSON.stringify(lastToolId))), ...base() });
+      } else if (step.emit) {
+        const rec = JSON.parse(JSON.stringify(step.emit).replaceAll('"{lastToolId}"', JSON.stringify(lastToolId)));
+        // `afterMs`: written that long after, the turn over by then (a background task's list changing while idle).
+        if (step.afterMs) setTimeout(() => out({ ...rec, ...base() }), step.afterMs / SPEED);
+        else out({ ...rec, ...base() });
+      }
       else if (step.notice) out({ type: "system", subtype: "notification", key: "n", text: step.notice, priority: step.priority ?? "low", ...base() });
       else if (step.rateLimit) out({ type: "rate_limit_event", rate_limit_info: { status: step.rateLimit, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, ...base() });
       else if (step.apiError) {

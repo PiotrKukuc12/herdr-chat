@@ -29,13 +29,15 @@ export function older(host, cfg) {
 
 /**
  * Nothing a restart would lose: no run, no open question, nothing queued (the host
- * holds the follow-ups in memory), and no live sub-agent of its own (their reports go
- * to this host's terminal, which a restart replaces). An agent that exited or failed
- * is quiet: the restart starts it again.
+ * holds the follow-ups in memory), nothing the agent left running in the background (a
+ * restart ends its process, and the tasks with it), and no live sub-agent of its own
+ * (their reports go to this host's terminal, which a restart replaces). An agent that
+ * exited or failed is quiet: the restart starts it again.
  */
 export function quiet(s, hostAddress) {
   if (!["idle", "exited", "error"].includes(s.phase)) return false;
   if (s.dialog || s.dialogsPending) return false;
+  if (s.phase === "idle" && s.background?.length) return false;
   if (s.queue?.steering?.length || s.queue?.followUp?.length) return false;
   return !hostAddress || !terminals().some((t) => t.state === "live" && t.parent === hostAddress);
 }

@@ -202,8 +202,11 @@ export type NormalizedEvent = Common &
     | { type: "notice"; level: NoticeItem["level"]; source: NoticeItem["source"]; text: string; once?: "run" }
     /** The account's usage limits, all of them as reported now (replaces the last report; [] = none). */
     | { type: "limits"; limits: UsageLimit[] }
-    /** What the agent left running in the background, all of it as listed now (replaces the last list; [] = nothing). */
-    | { type: "background"; tasks: BackgroundTask[] }
+    /**
+     * What the agent left running in the background, all of it as listed now (replaces the last list; [] = nothing).
+     * `gone`: the agent's process ended (an exit, a restart for /new or /resume), and the tasks with it: killed, not finished.
+     */
+    | { type: "background"; tasks: BackgroundTask[]; gone?: true }
 
     // ---- session
     /** Omitted fields are unchanged. `file` is what the session lock and hand-off use. */
